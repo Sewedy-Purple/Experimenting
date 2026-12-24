@@ -1,0 +1,489 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  NEXUS V3 — RECIPE / SKILL MANIFEST
+  Turns the entire conversation (Math.md, nexus_v3.py, nexus_v3.cpp, pseudocode)
+  into an executable, reusable skill definition.
+
+  ⚠ AI-GENERATED CONTENT (DeepSeek 4.1 Flash). All formulas, parameter counts,
+  test cases, and expected outputs are CLAIMS TO BE VERIFIED, not ground truth.
+  Treat every number as "predicted" until measured on real hardware.
+-->
+<nexus_v3_recipe>
+
+  <!-- ================================================================ -->
+  <!-- 0. METADATA                                                      -->
+  <!-- ================================================================ -->
+  <metadata>
+    <name>nexus-v3-qa-engine</name>
+    <version>3.0.0</version>
+    <kind>skill</kind>
+    <summary>
+      Neuro-symbolic QA extraction engine: 64-dim feature extractor,
+      ~320K-parameter Mixture-of-Experts detector, pushdown-automaton
+      extractor, adversarial boilerplate filter, dual JSONL+Arrow sink,
+      adaptive per-host rate controller. Targets GTX 1050 Ti (sm_61)
+      on PyTorch CUDA 12.6 with pinned torch&lt;=2.14.
+    </summary>
+    <provenance>
+      <generated_by>DeepSeek 4.1 Flash</generated_by>
+      <verified_by>none (pending)</verified_by>
+      <warning>
+        AI-generated. Every parameter count, formula, and expected output
+        must be independently re-derived and measured before production.
+      </warning>
+    </provenance>
+    <artifacts>
+      <artifact>nexus_v3.py</artifact>
+      <artifact>nexus_v3.cpp</artifact>
+      <artifact>Math.md</artifact>
+      <artifact>nexus_v3_pseudocode.xml</artifact>
+    </artifacts>
+  </metadata>
+
+  <!-- ================================================================ -->
+  <!-- 1. HARDWARE & SOFTWARE BASELINE                                  -->
+  <!-- ================================================================ -->
+  <baseline>
+    <target_gpu>NVIDIA GTX 1050 Ti (sm_61, Pascal, 4 GB VRAM)</target_gpu>
+    <cuda>12.6 (last CUDA supporting Pascal)</cuda>
+    <torch_pin>torch==2.13.0+cu126 (or 2.14.0+cu126); PyTorch 2.15 drops cu126 wheels</torch_pin>
+    <forbidden>
+      <item>torch.compile / Inductor / Triton (requires sm_70+)</item>
+      <item>bfloat16 (no native BF16 on Pascal)</item>
+      <item>TF32 (no TF32 units on Pascal)</item>
+      <item>cu128 / cu130 wheels (omit sm_61 kernels entirely)</item>
+      <item>Flash SDPA (requires sm_80)</item>
+    </forbidden>
+    <allowed_amp>FP16 autocast + GradScaler (FP16 matmul runs at 2x FP32 via CUDA cores)</allowed_amp>
+    <memory_budget>
+      <weights_fp32>1.22 MiB</weights_fp32>
+      <weights_fp16>0.61 MiB</weights_fp16>
+      <adamw_state>2.44 MiB</adamw_state>
+      <master_weights>1.22 MiB</master_weights>
+      <activations_batch128>&lt;150 KiB</activations_batch128>
+      <total_training_state>~6.3 MiB</total_training_state>
+      <hard_ceiling>512 MB VRAM</hard_ceiling>
+    </memory_budget>
+    <install_command>
+      pip install --index-url https://download.pytorch.org/whl/cu126 "torch==2.13.0+cu126" torchvision torchaudio
+      pip install curl-cffi selectolax orjson numpy pyarrow datasets accelerate
+    </install_command>
+  </baseline>
+
+  <!-- ================================================================ -->
+  <!-- 2. BOOTSTRAP CONTRACT (PS)                                       -->
+  <!-- ================================================================ -->
+  <bootstrap>
+    <python_entrypoint>PS()</python_entrypoint>
+    <cpp_entrypoint>g_bootstrap.run()</cpp_entrypoint>
+    <runs_before>anything else</runs_before>
+    <checks>
+      <system_check id="SC1">Python &gt;= 3.9</system_check>
+      <system_check id="SC2">64-bit platform (x86_64 / AMD64 / arm64 / aarch64)</system_check>
+      <system_check id="SC3">CUDA/Pascal sm_61 + TF32 disabled (soft: CPU fallback allowed)</system_check>
+      <pip_check id="PC1">core: curl_cffi, selectolax, orjson, numpy</pip_check>
+      <pip_check id="PC2">optional: torch, pyarrow, datasets, accelerate</pip_check>
+      <import_check>import every module the engine uses; capture ImportError in one block</import_check>
+      <math_check>log2(8)=3, sqrt(16)=4, phi identity, log(1)=0</math_check>
+      <logic_check>NAND, NOR, XOR, XNOR, IMPLIES, LUK_AND, LUK_OR</logic_check>
+    </checks>
+    <error_policy>
+      <fatal_tags>IMPORTS, PC1, MATH_LOGIC</fatal_tags>
+      <fatal_action>raise RuntimeError with full report</fatal_action>
+      <nonfatal_action>record in _PS_REPORT, continue</nonfatal_action>
+      <max_errors>20</max_errors>
+    </error_policy>
+  </bootstrap>
+
+  <!-- ================================================================ -->
+  <!-- 3. MATHEMATICAL KERNELS                                          -->
+  <!-- ================================================================ -->
+  <math_kernels>
+    <entropy>
+      <shannon>H = -sum p_i log2(max(p_i, 1e-12))</shannon>
+      <renyi>H_a = (1/(1-a)) log2(sum p_i^a); special: a=0 -> log2(k), a=1 -> H, a=inf -> -log2(max p_i)</renyi>
+      <tsallis>S_q = (1/(q-1)) (1 - sum p_i^q); q=1 -> H</tsallis>
+      <lzw>ratio = codes_emitted / len(text)</lzw>
+      <yule_k>10000 * (m2 - n) / n^2, m2 = sum(c_i^2)</yule_k>
+      <simpson>1 - sum(n_i(n_i-1)) / (N(N-1))</simpson>
+      <hapax>count(freq==1) / N</hapax>
+      <js_div>0.5*KL(p||m) + 0.5*KL(q||m), m=0.5(p+q), base 2, clipped [0,1]</js_div>
+      <jaccard>|A &amp; B| / |A | B|</jaccard>
+      <golden_density>log1p(text_len/(tag_count+1)) / log1p(PHI^2)</golden_density>
+    </entropy>
+    <stability_rules>
+      <rule>log2(max(p, 1e-12)) everywhere</rule>
+      <rule>harmonic confidence: + 1e-9 in denominator</rule>
+      <rule>softmax: subtract max(z) before exp</rule>
+      <rule>Welford: sqrt(max(var, 1e-7))</rule>
+      <rule>clip standardized features to [-10, 10]</rule>
+      <rule>nan_to_num on every feature vector</rule>
+    </stability_rules>
+  </math_kernels>
+
+  <!-- ================================================================ -->
+  <!-- 4. LOGIC GATE ALGEBRA                                            -->
+  <!-- ================================================================ -->
+  <logic_gates>
+    <crisp>
+      <gate>NAND(a,b) = not (a and b)</gate>
+      <gate>NOR(a,b) = not (a or b)</gate>
+      <gate>XOR(a,b) = a != b</gate>
+      <gate>XNOR(a,b) = a == b</gate>
+      <gate>IMPLIES(a,b) = (not a) or b</gate>
+      <gate>MAJORITY_3(a,b,c) = (a&amp;b) or (b&amp;c) or (a&amp;c)</gate>
+      <gate>THRESHOLD_GATE(v, t) = mean(v) &gt;= t</gate>
+    </crisp>
+    <fuzzy>
+      <gate>LUKASIEWICZ_AND(a,b) = clamp(a+b-1, 0, 1)</gate>
+      <gate>LUKASIEWICZ_OR(a,b) = clamp(a+b, 0, 1)</gate>
+      <gate>GODEL_IMPLIES(a,b) = 1 if a&lt;=b else b</gate>
+      <gate>XNOR_FUZZ(a,b) = 1 - |a-b|</gate>
+    </fuzzy>
+    <consensus_formula>
+      S_final = LUK_AND( LUK_OR(0.65*S_gate, 0.65*P_nn),
+                         min(1, 0.5 + 0.5*XNOR_FUZZ(S_gate, P_nn)) )
+    </consensus_formula>
+    <known_issue>
+      Non-monotone when 0.65*(S_gate + P_nn) &gt;= 1.0.
+      Fix: replace with weighted average u'=(a*a+b*p)/(a+b),
+      v'=1-|a-p|*(1-u'), S=0.5*(u'+v'). Re-tune thresholds after.
+    </known_issue>
+  </logic_gates>
+
+  <!-- ================================================================ -->
+  <!-- 5. FEATURE VECTOR (64 DIMENSIONS)                                -->
+  <!-- ================================================================ -->
+  <feature_vector>
+    <dim_group range="0-7">Shannon, Renyi(0.5,2,inf), Tsallis(1.5), LZW ratio, upper ratio, digit ratio</dim_group>
+    <dim_group range="8-15">log2(tok+1), mean len, var len, Yule K, Simpson D, hapax, stopword density, interrogative flag</dim_group>
+    <dim_group range="16-23">6 punctuation flags + q-density + colon-ratio</dim_group>
+    <dim_group range="24-25">quote balance, parenthetical depth</dim_group>
+    <dim_group range="26-35">DOM depth, phi-density, link penalty, tag weight, bold ratio, sib ratio, CSS score, tag/char, log links, log chars</dim_group>
+    <dim_group range="36-43">depth delta, length ratio, JS div, Jaccard, SimHash Hamming, token ratio, growth flag, depth-up flag</dim_group>
+    <dim_group range="44-47">Latin, Arabic, CJK, code fractions</dim_group>
+    <dim_group range="48-63">16-bin n-gram hashing, L2-normalized</dim_group>
+  </feature_vector>
+
+  <!-- ================================================================ -->
+  <!-- 6. MoE ARCHITECTURE (~319,784 PARAMETERS)                        -->
+  <!-- ================================================================ -->
+  <moe_architecture>
+    <input_dim>64</input_dim>
+    <d_model>128</d_model>
+    <n_experts>8</n_experts>
+    <expert_hidden>292</expert_hidden>
+    <n_classes>3 (NOISE, QUESTION, ANSWER)</n_classes>
+    <top_k>2 (top-2 noisy gating, token-choice)</top_k>
+    <router_input>raw 64-d input (NOT projected 128-d — this is the budget fix)</router_input>
+    <parameter_breakdown>
+      <component name="input_layernorm" params="128"/>
+      <component name="input_projection" params="8320"/>
+      <component name="router" params="520"/>
+      <component name="router_noise_scale" params="8"/>
+      <component name="expert_layernorm_x8" params="2048"/>
+      <component name="expert_fc1_x8" params="8*(128*292+292)=301344"/>
+      <component name="expert_fc2_x8" params="8*(292*3+3)=7032"/>
+      <component name="final_layernorm" params="256"/>
+      <total>319,784</total>
+    </parameter_breakdown>
+    <routing_choice>
+      <recommended>top-2 token-choice with noisy gating + load-balancing loss</recommended>
+      <rejected>Expert-Choice routing (cascading instability on Pascal)</rejected>
+    </routing_choice>
+    <losses>
+      <loss>L_balance = alpha * E * sum(f_e * P_e), alpha=0.01</loss>
+      <loss>L_z = beta * mean(logsumexp(logits)^2), beta=0.001</loss>
+      <loss>L_task = KL(teacher||student) + Focal(gamma=2)</loss>
+      <total>L_task + L_balance + L_z</total>
+    </losses>
+    <precision>
+      <fp32>router, LayerNorm, softmax</fp32>
+      <fp16>expert FC1, FC2 (under autocast + GradScaler)</fp16>
+      <grad_clip>global L2 norm max 1.0</grad_clip>
+    </precision>
+    <known_bug>
+      If router reads projected 128-d hidden state, P=320,168 — over budget
+      by 168. Fix: route on raw 64-d input, or reduce expert_hidden to 291
+      (saves 1,024 params -> P=319,144), or drop final LN (saves 256).
+    </known_bug>
+  </moe_architecture>
+
+  <!-- ================================================================ -->
+  <!-- 7. THREAD-SAFE WELFORD (CHAN-GOLUB-LEVEQUE)                      -->
+  <!-- ================================================================ -->
+  <welford>
+    <batch_summary>from_batch(X): n=N, mu=mean(X), m2=sum((X-mu)^2) using centered form</batch_summary>
+    <merge_formula>
+      n = nA + nB
+      delta = muB - muA
+      mu = muA + delta * (nB / n)
+      m2 = m2A + m2B + delta^2 * (nA * nB / n)
+    </merge_formula>
+    <properties>
+      <property>associative in exact arithmetic</property>
+      <property>numerically stable (no catastrophic cancellation)</property>
+      <property>O(64) per merge, lock-free in workers, deterministic if merged in sequence order</property>
+    </properties>
+    <per_script_standardizers>
+      <desc>one WelfordSummary per dominant script (latin, arabic, cjk, code); group batch by script label, merge each group</desc>
+    </per_script_standardizers>
+  </welford>
+
+  <!-- ================================================================ -->
+  <!-- 8. DEDUPLICATION                                                 -->
+  <!-- ================================================================ -->
+  <deduplication>
+    <exact>BLAKE2b-128 of (question + "\0" + answer)</exact>
+    <simhash>64-bit, prime-weighted BLAKE2b token projections, XOR popcount Hamming &lt;= 3</simhash>
+    <ring_buffer>maxlen=4096, exact set pruned to 4x maxlen</ring_buffer>
+    <collision_probability>P[Hamming &lt;= 3] = 43,745 / 2^64 ~= 2.37e-15</collision_probability>
+  </deduplication>
+
+  <!-- ================================================================ -->
+  <!-- 9. DOM TRAVERSAL (DIRECT-CHILD FIX)                              -->
+  <!-- ================================================================ -->
+  <dom_traversal>
+    <walker>walk_preorder(root): stack with (node, depth); push children in reverse sibling order; use first_child / next pointers, NEVER iter()</walker>
+    <sibling_index>element_siblings(node): walk parent.first_child chain, count element siblings only</sibling_index>
+    <complexity>O(N) — each node pushed once, first_child/next are O(1) pointer derefs</complexity>
+    <depth_proof>d(root)=0; d(child)=d(parent)+1 by induction; stack carries depth explicitly</depth_proof>
+    <edge_case>cyclic DOM: add visited set (id(node) -> set) to prevent infinite loop</edge_case>
+  </dom_traversal>
+
+  <!-- ================================================================ -->
+  <!-- 10. ADVERSARIAL FILTER                                           -->
+  <!-- ================================================================ -->
+  <adversarial_filter>
+    <hidden_detector>walk ancestors; reject if display:none | visibility:hidden | opacity:0 | font-size:0 | height:0 | width:0 | clip:rect(0,0,0,0) | aria-hidden=true | hidden attr</hidden_detector>
+    <overlay_detector>reject if position fixed/sticky + z-index&gt;1000 | role=dialog | aria-modal=true | class/id contains cookie|consent|gdpr|modal|overlay|popup|banner + button text Accept/Agree/OK</overlay_detector>
+    <keyword_stuffing>
+      <method>per-paragraph max_5gram_freq/tokens; robust z-score using median and MAD; reject z &gt; 4.0 AND repetition &gt; 0.35 AND lexical_diversity &lt; 0.55</method>
+    </keyword_stuffing>
+    <spectral_anomaly>
+      <depth_fft>rfft(d - mean(d)); E_high = sum(|D[k]|^2 for k &gt; N/4) / sum(|D[k]|^2)</depth_fft>
+      <tag_entropy>shannon_entropy(counts(tags)); normalized 1 - H_tag/H_max</tag_entropy>
+      <score>0.6 * E_high + 0.4 * (1 - H_tag/H_max)</score>
+    </spectral_anomaly>
+    <fuse>MAJORITY_3(hidden, keyword_stuffed, overlay_or_link_farm) OR fuzzy_anomaly &gt; 0.65</fuse>
+  </adversarial_filter>
+
+  <!-- ================================================================ -->
+  <!-- 11. PUSHDOWN AUTOMATON                                           -->
+  <!-- ================================================================ -->
+  <state_machine>
+    <states>IDLE=0, CAPTURING_Q=1, ACCUMULATING_A=2</states>
+    <transitions>
+      <t from="IDLE" to="CAPTURING_Q" condition="s_final_q &gt; 0.60 AND len(text) &gt;= 10"/>
+      <t from="CAPTURING_Q" to="CAPTURING_Q" condition="|depth - q_depth| &lt;= 1 AND s_final_q &gt; 0.55 AND len(q)+len(text) &lt;= 300"/>
+      <t from="CAPTURING_Q" to="ACCUMULATING_A" condition="s_final_a &gt; 0.50 OR len(text) &gt;= 25"/>
+      <t from="ACCUMULATING_A" to="IDLE" condition="new_question OR depth_ascent &lt; -1 OR (s_final_a &lt; 0.25 AND s_final_q &lt; 0.35)"/>
+    </transitions>
+    <substring_dedup>in _append_answer: if seg in existing -> keep existing; if existing in seg -> drop existing; enforce MAX_A_LEN</substring_dedup>
+    <length_gates>
+      <q>10 &lt;= len(q) &lt;= 300</q>
+      <a>25 &lt;= len(a) &lt;= 12000 (or 8 &lt;= len(a) for code blocks)</a>
+    </length_gates>
+    <js_gate>reject if D_JS &gt; 0.985 unless |a_depth - q_depth| &lt;= 2 AND len(a) &gt;= MIN_A_LEN</js_gate>
+    <harmonic_confidence>C = 2*s_final_q*s_final_a / (s_final_q + s_final_a + 1e-9)</harmonic_confidence>
+  </state_machine>
+
+  <!-- ================================================================ -->
+  <!-- 12. CROSS-DOCUMENT STITCHING (V3 GOAL 1)                         -->
+  <!-- ================================================================ -->
+  <context_stitching>
+    <thread_id>BLAKE2b-128(normalized_question_skeleton + first_heading + registrable_domain)</thread_id>
+    <registry>LRU max 4096; stores q_register, section_path, page ordinals, pending_next, parent_qid</registry>
+    <pagination>collect &lt;a rel="next"&gt;, &lt;a rel="prev"&gt;, ?page=N, /page/N, pagination class; attach new pages to existing thread; don't flush if pending_next</pagination>
+    <accordion>aria-controls / data-target links question to panel</accordion>
+    <dl_pairing>&lt;dt&gt; = question, following &lt;dd&gt; siblings = answer stack</dl_pairing>
+    <table_pairing>&lt;th&gt; = question, &lt;td&gt; = answer</table_pairing>
+    <flush_policy>only when thread_id changes with no rel=next, heading ascent &gt; 1 with no pagination, or 2 consecutive noise barriers</flush_policy>
+  </context_stitching>
+
+  <!-- ================================================================ -->
+  <!-- 13. DUAL SINK (V3 GOAL 3)                                        -->
+  <!-- ================================================================ -->
+  <dual_sink>
+    <queue>asyncio.Queue(maxsize=4096) — backpressure source</queue>
+    <jsonl_consumer>orjson.dumps(record) + b"\n" to binary file, flush each write</jsonl_consumer>
+    <arrow_consumer>buffer 1000 rows -> pa.RecordBatch -> ArrowWriter.write_batch(row_group_size=1000)</arrow_consumer>
+    <zero_copy_downstream>datasets.Dataset.from_file("shard.arrow") (memory-mapped) or from_parquet("shard.parquet")</zero_copy_downstream>
+    <arrow_schema>
+      instruction string, output string, url string, thread_id string,
+      parent_qid string, section_path list&lt;string&gt;, page_index int32,
+      confidence float32, s_final_q float32, s_final_a float32,
+      nn_prob_q float32, nn_prob_a float32, q_entropy float32,
+      a_entropy float32, js_divergence float32, simhash string,
+      is_code bool, script string
+    </arrow_schema>
+  </dual_sink>
+
+  <!-- ================================================================ -->
+  <!-- 14. ADAPTIVE RATE CONTROLLER (V3 GOAL 4)                         -->
+  <!-- ================================================================ -->
+  <rate_controller>
+    <per_host>token bucket (capacity=2, refill=1/s) + sliding latency window (maxlen=256)</per_host>
+    <aimd>every 32 completions: p95 &gt; target -> concurrency //= 2; p95 &lt; 0.7*target -> concurrency += 1 (cap at max_per_host)</aimd>
+    <dom_feedback>if candidate_count &gt; 5000 or node_count &gt; 50000, decrement concurrency</dom_feedback>
+    <global_gate>asyncio.Semaphore(concurrency) wraps per-host controller</global_gate>
+    <adaptive_semaphore>implement with asyncio.Condition (Semaphore cannot be resized)</adaptive_semaphore>
+  </rate_controller>
+
+  <!-- ================================================================ -->
+  <!-- 15. TRAINING PARADIGMS (V3 SECTION 3)                            -->
+  <!-- ================================================================ -->
+  <training>
+    <paradigm name="neuro_symbolic_distillation">
+      <teacher>deterministic gate ensemble, zero trainable params, softmax([1-max(s_q,s_a), s_q, s_a]/T) with T=2.0</teacher>
+      <student>NexusMoEDetector</student>
+      <loss>KL(teacher||student) + Focal(gamma=2, weight=mask_high_conf) + alpha*L_balance + beta*L_z</loss>
+      <online_trigger>high-confidence gate agreement (|s_final - p_nn| &lt; 0.15 AND s_final &gt; 0.80); flush buffer every 256 samples</online_trigger>
+      <amp>FP16 autocast + GradScaler + grad clip L2 norm 1.0</amp>
+    </paradigm>
+    <paradigm name="contrastive_pretraining">
+      <pairs>(q, a+) positive; (q, a-) hard negative = sibling with Jaccard &gt; 0.3, not a+; (q, a_easy) random other section</pair>
+      <loss>InfoNCE with tau=0.07 on cosine similarity</loss>
+      <negative_mining>SimHash-64 Hamming &lt;= 6 AND Jaccard &gt;= 0.25 via ring buffer</negative_mining>
+    </paradigm>
+    <accelerator>Accelerator(gradient_accumulation_steps=8, mixed_precision="fp16") — NOT bf16 on Pascal</accelerator>
+  </training>
+
+  <!-- ================================================================ -->
+  <!-- 16. TEST MATRIX (40+ CASES)                                      -->
+  <!-- ================================================================ -->
+  <test_matrix>
+    <test id="M-1">parameter_count == 319784 (router on raw 64-d input)</test>
+    <test id="F-1">feature vector shape (64,), 0 NaN, 0 Inf</test>
+    <test id="F-2">script_fractions("Hello") == (1,0,0,0)</test>
+    <test id="I-1">shannon([4,4]) == 1.0</test>
+    <test id="I-2">shannon([8]) == 0.0</test>
+    <test id="I-3">shannon([0,0]) == 0.0 (no exception)</test>
+    <test id="R-1">renyi([4,4], 0) == 1.0</test>
+    <test id="R-2">renyi([4,4], 2) == 1.0</test>
+    <test id="R-3">renyi([7,1], inf) == 0.192645</test>
+    <test id="T-1">tsallis([1,1,1,1], 2) == 0.75</test>
+    <test id="T-2">tsallis([4,4], 1) == 1.0 (delegates to shannon)</test>
+    <test id="L-1">lzw("aaaaaaaaaa") &lt; 0.5</test>
+    <test id="L-2">lzw("abcdefghij") == 1.0</test>
+    <test id="G-1">all 4 truth-table pairs for NAND/NOR/XOR/XNOR/IMPLIES</test>
+    <test id="G-2">LUK_AND(0.7,1.0)==0.7; LUK_OR(0.7,0.0)==0.7; LUK_AND(0.7,0.0)==0.0; LUK_OR(0.7,1.0)==1.0</test>
+    <test id="G-3">LUK_AND(0.5,0.5)==0.0; LUK_OR(0.5,0.5)==1.0 (non-idempotent)</test>
+    <test id="G-4">GODEL_IMPLIES(0.8,0.3)==0.3; GODEL_IMPLIES(0.3,0.8)==1.0</test>
+    <test id="G-5">MAJORITY_3 truth table: T iff &gt;= 2 True inputs</test>
+    <test id="G-6">XNOR_FUZZ(0.9,0.9)==1.0; XNOR_FUZZ(0.9,0.1)==0.2</test>
+    <test id="C-1">consensus(0.9,0.9)==1.0</test>
+    <test id="C-2">consensus(0.9,0.1)==0.25</test>
+    <test id="C-3">consensus(0.2,0.2)==0.26</test>
+    <test id="W-1">Welford merge [1..9] -> mu=5, M2=60; associative</test>
+    <test id="W-2">Welford stable for 1e6 samples with eps in [-0.5,0.5]</test>
+    <test id="W-3">standardize([[1,2],[3,4]]) == +-0.7071</test>
+    <test id="S-1">simhash([]) == 0</test>
+    <test id="S-2">simhash(["hello"]) == blake2b_64("hello") as u64</test>
+    <test id="S-3">dedup(A,A)==True; dedup(A,C)==False for differing tokens</test>
+    <test id="M-2">L_balance uniform == 0.01</test>
+    <test id="M-3">L_balance collapsed == 0.08</test>
+    <test id="M-4">L_z(logits=[1]*8) == 0.00948</test>
+    <test id="H-1">harmonic(0.8,0.8)==0.8</test>
+    <test id="H-2">harmonic(0.9,0.3)==0.45</test>
+    <test id="H-3">harmonic(0.9,0.0)==0.0</test>
+    <test id="J-1">JS([4,4],[4,4])==0.0</test>
+    <test id="J-2">JS([4,0],[0,4])==1.0</test>
+    <test id="J-3">JS([3,1],[1,3])==0.18872</test>
+    <test id="J-4">D_JS=0.99, depth_gap=5 -> reject</test>
+    <test id="J-5">D_JS=0.99, depth_gap=1, len(a)=100 -> emit (override)</test>
+    <test id="E-1">empty HTML body -> 0 candidates, no exception</test>
+    <test id="E-4">cyclic DOM -> walk_preorder terminates (requires visited set)</test>
+    <test id="E-8">question exactly 10 chars -> accepted (boundary inclusive)</test>
+    <test id="E-9">question 301 chars -> rejected</test>
+    <test id="E-10">answer 12001 chars -> truncated to 12000</test>
+  </test_matrix>
+
+  <!-- ================================================================ -->
+  <!-- 17. BENCHMARK & THROUGHPUT TARGETS                               -->
+  <!-- ================================================================ -->
+  <benchmark>
+    <target_q_per_sec>500</target_q_per_sec>
+    <target_a_per_sec>250</target_a_per_sec>
+    <forward_latency_batch100>&lt; 0.5 ms</forward_latency_batch100>
+    <vram_ceiling>&lt; 512 MB</vram_ceiling>
+    <amp_stability>no NaN in 1000 steps</amp_stability>
+    <expert_utilization_entropy>&gt; 0.9 * log2(8) = 2.7 bits after 500 steps</expert_utilization_entropy>
+    <note>
+      Targets are PREDICTIONS. CPU-only fallback will be far below 500/250.
+      GPU benchmark on real GTX 1050 Ti required to verify.
+    </note>
+  </benchmark>
+
+  <!-- ================================================================ -->
+  <!-- 18. KNOWN BUGS & FIXES                                           -->
+  <!-- ================================================================ -->
+  <known_bugs>
+    <bug id="B-1" severity="critical">
+      <desc>Router on projected 128-d hidden state gives P=320,168, over budget by 168</desc>
+      <fix>Route on raw 64-d input (P=319,784) OR reduce expert_hidden to 291 (P=319,144) OR drop final LN (P=319,912)</fix>
+      <recommended>route on raw 64-d input</recommended>
+    </bug>
+    <bug id="B-2" severity="medium">
+      <desc>Consensus function non-monotone when 0.65*(s_q+p_nn) &gt;= 1.0</desc>
+      <fix>Replace with u'=(a*a+b*p)/(a+b), v'=1-|a-p|*(1-u'), S=0.5*(u'+v')</fix>
+      <warning>Re-tune state-machine thresholds after change; do not guess</warning>
+    </bug>
+    <bug id="B-3" severity="low">
+      <desc>script_fractions sum can exceed 1.0 because frac_code is mode indicator</desc>
+      <fix>Emit is_code as separate binary feature; make frac_code a true char fraction</fix>
+    </bug>
+    <bug id="B-4" severity="low">
+      <desc>No Unicode NFC normalization before entropy</desc>
+      <fix>Apply unicodedata.normalize("NFC", text) before char_freq; add unicodedata to stdlib allowlist</fix>
+    </bug>
+    <bug id="B-5" severity="low">
+      <desc>walk_preorder has no visited set; cyclic DOM may loop</desc>
+      <fix>Add visited set of id(node), bounded by max_nodes=50000</fix>
+    </bug>
+    <bug id="B-6" severity="medium">
+      <desc>run_benchmark catches param count violation and sets model=None instead of failing hard</desc>
+      <fix>Raise RuntimeError on violation so CI catches B-1 immediately</fix>
+    </bug>
+  </known_bugs>
+
+  <!-- ================================================================ -->
+  <!-- 19. IMPROVEMENTS                                                 -->
+  <!-- ================================================================ -->
+  <improvements>
+    <improvement priority="high">Fix B-1 parameter count bug before shipping</improvement>
+    <improvement priority="high">Fix B-2 consensus monotonicity; re-tune thresholds on 1000-pair labeled set via ROC-F1</improvement>
+    <improvement priority="medium">Add missing test cases E-11 through E-20 (cyclic walk, root siblings, hidden ancestor, overlay, thread_id determinism, HFDataset load, VRAM, AMP stability, expert entropy)</improvement>
+    <improvement priority="medium">Implement grouped GEMM across experts (reduce 8 launches to 1) for Pascal kernel-launch overhead</improvement>
+    <improvement priority="medium">Add CUDA kernels for expert FC1/FC2 in C++ implementation (currently CPU-only reference)</improvement>
+    <improvement priority="low">Explore full Soft-MoE (K=8 soft weights) if top-2 routing collapses under load</improvement>
+    <improvement priority="low">Add Fiedler-value DOM outlier detection for structural anomalies (sampled subgraph, power iteration)</improvement>
+  </improvements>
+
+  <!-- ================================================================ -->
+  <!-- 20. CROSS-LANGUAGE VERIFICATION                                  -->
+  <!-- ================================================================ -->
+  <cross_verification>
+    <languages>python, cpp, pascal (reference)</languages>
+    <rule>If Python, C++, and Pascal disagree on any test, find which one has the bug before proceeding</rule>
+    <precision_note>
+      C++ uses long double for accumulation (19 digits on x86-64); casts to float32 at feature boundary.
+      Pascal uses Double (15-16 digits). If C++ and Pascal agree to 1e-12 and Python differs, Python has a bug.
+      On MSVC, long double == double; use Pascal as authoritative precision reference on Windows.
+    </precision_note>
+  </cross_verification>
+
+  <!-- ================================================================ -->
+  <!-- 21. EXECUTION CHECKLIST                                          -->
+  <!-- ================================================================ -->
+  <execution_checklist>
+    <step order="1">Run PS() bootstrap; verify math=ok, gates=ok, no fatal errors</step>
+    <step order="2">Verify parameter_count() == 319784 (or fixed value within [318000, 320000])</step>
+    <step order="3">Run all 40+ test matrix cases; any FAIL blocks release</step>
+    <step order="4">Run benchmark on real GTX 1050 Ti; verify Q/s &gt;= 500, A/s &gt;= 250, VRAM &lt; 512 MB</step>
+    <step order="5">Run 1000-step AMP training; verify no NaN, expert entropy &gt; 2.7 bits</step>
+    <step order="6">Cross-verify Python vs C++ vs Pascal on 10 random feature vectors; all within 1e-6</step>
+    <step order="7">Only then ship</step>
+  </execution_checklist>
+
+</nexus_v3_recipe>
